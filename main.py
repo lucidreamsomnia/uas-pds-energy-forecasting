@@ -146,7 +146,7 @@ print("\nANALISIS LANJUTAN KARAKTERISTIK DATA")
 print("-" * 65)
 
 # Membaca data harian
-df_daily = pd.read_csv("appliances_energy_daily_136days.csv")
+df_daily = pd.read_csv(DATA_PATH)
 df_daily["Date"] = pd.to_datetime(df_daily["Date"])
 
 # Mengambil nilai konsumsi energi
@@ -254,7 +254,9 @@ else:
 # 5. MENYIMPAN HASIL ANALISIS
 # ----------------------------------------------------------
 
-day_profile.to_csv("outputs/weekly_consumption_profile.csv")
+day_profile.to_csv(
+    OUTPUT_DIR / "weekly_consumption_profile.csv"
+)
 
 print("\nHasil profil konsumsi mingguan disimpan.")
 print("Analisis karakteristik data selesai.")
