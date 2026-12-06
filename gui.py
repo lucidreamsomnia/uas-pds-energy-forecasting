@@ -1,4 +1,3 @@
-import tkinter as tk
 from tkinter import messagebox
 from pathlib import Path
 import subprocess
@@ -154,10 +153,8 @@ def display_results(log_output):
         comparison = pd.read_csv(comparison_path)
 
         required_columns = [
-            "Date",
-            "Actual",
-            "SES_Forecast",
-            "Naive_Forecast"
+            "Date", "Actual", "SES_Forecast",
+            "Naive_Forecast", "Mean_Forecast"
         ]
 
         if not all(col in results.columns for col in required_columns):
@@ -174,11 +171,14 @@ def display_results(log_output):
         naive = comparison[
             comparison["Metode"] == "Naive Forecasting"
         ].iloc[0]
+        mean = comparison[
+            comparison["Metode"] == "Mean Forecasting"
+        ].iloc[0]
 
         alpha = "-"
 
         for line in log_output.splitlines():
-            if "Alpha Optimal" in line:
+            if "alpha optimal" in line.lower():
                 alpha = line.split(":")[-1].strip()
                 break
 
@@ -191,6 +191,10 @@ def display_results(log_output):
         naive_mae.configure(text=f"{naive['MAE']:,.2f}")
         naive_rmse.configure(text=f"{naive['RMSE']:,.2f}")
         naive_mape.configure(text=f"{naive['MAPE']:.2f}%")
+
+        mean_mae.configure(text=f"{mean['MAE']:,.2f}")
+        mean_rmse.configure(text=f"{mean['RMSE']:,.2f}")
+        mean_mape.configure(text=f"{mean['MAPE']:.2f}%")
 
         # Mengisi nilai SES pada tabel perbandingan
         ses_mae_display.configure(
@@ -264,12 +268,13 @@ def draw_chart(results):
     )
 
     ax.plot(
-        dates,
-        results["Naive_Forecast"],
-        color="#34D399",
-        linestyle=":",
-        linewidth=2.5,
-        label="Naive Forecasting"
+        dates, results["Naive_Forecast"], color="#34D399",
+        linestyle=":", linewidth=2.5, label="Naive Forecasting"
+    )
+
+    ax.plot(
+        dates, results["Mean_Forecast"], color="#A78BFA",
+        linestyle="-.", linewidth=2.5, label="Mean Forecasting"
     )
 
     ax.set_title(
@@ -735,6 +740,18 @@ ses_mape_display = ctk.CTkLabel(
     text_color="#60A5FA"
 )
 ses_mape_display.grid(row=3, column=3, padx=10, pady=(5, 18))
+
+ctk.CTkLabel(
+    comparison_card, text="Mean Forecasting",
+    font=("Segoe UI", 11), text_color="#A78BFA"
+).grid(row=4, column=0, padx=18, pady=(0, 18), sticky="w")
+
+mean_mae = ctk.CTkLabel(comparison_card, text="-", text_color=TEXT_COLOR)
+mean_mae.grid(row=4, column=1, padx=10, pady=(0, 18))
+mean_rmse = ctk.CTkLabel(comparison_card, text="-", text_color=TEXT_COLOR)
+mean_rmse.grid(row=4, column=2, padx=10, pady=(0, 18))
+mean_mape = ctk.CTkLabel(comparison_card, text="-", text_color=TEXT_COLOR)
+mean_mape.grid(row=4, column=3, padx=10, pady=(0, 18))
 
 
 # ============================================================

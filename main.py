@@ -1,577 +1,244 @@
 # ============================================================
 # UAS PEMODELAN DAN SIMULASI
-# PERAMALAN KONSUMSI ENERGI RUMAH TANGGA
-# METODE SIMPLE EXPONENTIAL SMOOTHING (SES)
+# PERAMALAN KONSUMSI ENERGI PERALATAN RUMAH TANGGA
+# SES dengan pembanding Naive dan Mean Forecasting
 # ============================================================
 
-
-# ============================================================
-# 1. IMPORT LIBRARY
-# ============================================================
-
-import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
-
-from scipy.optimize import minimize_scalar
 from pathlib import Path
-
-
-# ============================================================
-# 2. KONFIGURASI DIREKTORI
-# ============================================================
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from scipy.optimize import minimize_scalar
+from scipy.stats import linregress, kruskal
 
 BASE_DIR = Path(__file__).resolve().parent
-
 DATA_PATH = BASE_DIR / "appliances_energy_daily_136days.csv"
 OUTPUT_DIR = BASE_DIR / "outputs"
-
-# Membuat folder output jika belum tersedia
 OUTPUT_DIR.mkdir(exist_ok=True)
 
 
-# ============================================================
-# 3. MEMBACA DAN MEMERIKSA DATASET
-# ============================================================
-
-print("=" * 65)
-print("PERAMALAN KONSUMSI ENERGI RUMAH TANGGA")
-print("METODE SIMPLE EXPONENTIAL SMOOTHING")
-print("=" * 65)
-
-# Membaca dataset
-df = pd.read_csv(DATA_PATH)
-
-# Memastikan kolom yang dibutuhkan tersedia
-required_columns = ["Date", "Total_Energy_Wh", "Split"]
-
-if not all(column in df.columns for column in required_columns):
-    raise ValueError("Kolom dataset tidak sesuai dengan kebutuhan program.")
-
-# Mengubah kolom tanggal menjadi datetime
-df["Date"] = pd.to_datetime(df["Date"])
-
-# Memastikan dataset tidak memiliki nilai kosong
-if df[required_columns].isnull().any().any():
-    raise ValueError("Dataset memiliki nilai kosong.")
-
-# Mengurutkan data berdasarkan tanggal
-df = df.sort_values("Date").reset_index(drop=True)
-
-print("\nINFORMASI DATASET")
-print("-" * 65)
-print(f"Jumlah observasi : {len(df)}")
-print(f"Periode data     : {df['Date'].min().date()} "
-      f"sampai {df['Date'].max().date()}")
-
-
-# ============================================================
-# 4. MEMISAHKAN DATA TRAINING DAN TESTING
-# ============================================================
-
-train_df = df[df["Split"] == "Training"].copy()
-test_df = df[df["Split"] == "Testing"].copy()
-
-# Mengambil nilai konsumsi energi
-train = train_df["Total_Energy_Wh"].to_numpy(dtype=float)
-test = test_df["Total_Energy_Wh"].to_numpy(dtype=float)
-
-if len(train) < 2 or len(test) == 0:
-    raise ValueError("Jumlah data training atau testing tidak mencukupi.")
-
-print("\nPEMBAGIAN DATA")
-print("-" * 65)
-print(f"Data Training : {len(train)} observasi")
-print(f"Data Testing  : {len(test)} observasi")
-
-
-# ============================================================
-# 4A. ANALISIS KARAKTERISTIK DATA
-# ============================================================
-
-def analyze_data(series, name):
-    """
-    Menghitung statistik deskriptif dan
-    koefisien variasi suatu kelompok data.
-    """
-
-    statistics = {
-        "Jumlah Data": len(series),
-        "Rata-rata": np.mean(series),
-        "Median": np.median(series),
-        "Standar Deviasi": np.std(series, ddof=1),
-        "Minimum": np.min(series),
-        "Maksimum": np.max(series),
-        "Koefisien Variasi (%)": (
-            np.std(series, ddof=1) / np.mean(series)
-        ) * 100
+def calculate_metrics(actual, predicted):
+    """Menghitung MAE, RMSE, dan MAPE."""
+    actual = np.asarray(actual, dtype=float)
+    predicted = np.asarray(predicted, dtype=float)
+    if np.any(actual == 0):
+        raise ValueError("MAPE tidak dapat dihitung jika terdapat nilai aktual nol.")
+    errors = actual - predicted
+    return {
+        "MAE": np.mean(np.abs(errors)),
+        "RMSE": np.sqrt(np.mean(errors ** 2)),
+        "MAPE": np.mean(np.abs(errors / actual)) * 100,
     }
 
-    return pd.Series(statistics, name=name)
 
-
-# Menghitung statistik training, testing, dan keseluruhan
-training_stats = analyze_data(train, "Training")
-testing_stats = analyze_data(test, "Testing")
-overall_stats = analyze_data(
-    df["Total_Energy_Wh"].to_numpy(dtype=float),
-    "Keseluruhan"
-)
-
-# Menggabungkan hasil statistik
-descriptive_stats = pd.concat(
-    [training_stats, testing_stats, overall_stats],
-    axis=1
-)
-
-print("\nANALISIS KARAKTERISTIK DATA")
-print("-" * 65)
-print(descriptive_stats.round(2).to_string())
-
-# Menyimpan statistik deskriptif
-descriptive_stats.to_csv(
-    OUTPUT_DIR / "data_characteristics.csv"
-)
-
-print("\nStatistik karakteristik data berhasil disimpan.")
-
-
-# ==========================================================
-# ANALISIS LANJUTAN KARAKTERISTIK DATA TIME SERIES
-# ==========================================================
-
-from scipy.stats import linregress, kruskal
-
-print("\nANALISIS LANJUTAN KARAKTERISTIK DATA")
-print("-" * 65)
-
-# Membaca data harian
-df_daily = pd.read_csv(DATA_PATH)
-df_daily["Date"] = pd.to_datetime(df_daily["Date"])
-
-# Mengambil nilai konsumsi energi
-series = df_daily["Total_Energy_Wh"].astype(float)
-
-# ----------------------------------------------------------
-# 1. ANALISIS TREN LINEAR
-# ----------------------------------------------------------
-
-x = np.arange(len(series))
-trend_result = linregress(x, series)
-
-print("\n1. ANALISIS TREN")
-print("-" * 65)
-print(f"Slope             : {trend_result.slope:.2f} Wh/hari")
-print(f"Korelasi (r)      : {trend_result.rvalue:.4f}")
-print(f"P-value           : {trend_result.pvalue:.4f}")
-
-if trend_result.pvalue < 0.05:
-    if trend_result.slope > 0:
-        print("Kesimpulan        : Terdapat tren meningkat secara linear.")
-    elif trend_result.slope < 0:
-        print("Kesimpulan        : Terdapat tren menurun secara linear.")
-else:
-    print("Kesimpulan        : Tidak ditemukan tren linear yang signifikan.")
-
-# ----------------------------------------------------------
-# 2. ANALISIS POLA KONSUMSI BERDASARKAN HARI
-# ----------------------------------------------------------
-
-df_daily["Day"] = df_daily["Date"].dt.day_name()
-
-day_order = [
-    "Monday", "Tuesday", "Wednesday",
-    "Thursday", "Friday", "Saturday", "Sunday"
-]
-
-day_profile = (
-    df_daily.groupby("Day")["Total_Energy_Wh"]
-    .agg(["mean", "median", "std", "count"])
-    .reindex(day_order)
-)
-
-print("\n2. RATA-RATA KONSUMSI BERDASARKAN HARI")
-print("-" * 65)
-print(day_profile.round(2))
-
-# Pengujian perbedaan konsumsi antarhari
-groups = [
-    df_daily.loc[df_daily["Day"] == day, "Total_Energy_Wh"].values
-    for day in day_order
-]
-
-stat, p_value = kruskal(*groups)
-
-print(f"\nStatistik Kruskal-Wallis : {stat:.4f}")
-print(f"P-value                 : {p_value:.4f}")
-
-if p_value < 0.05:
-    print("Kesimpulan: Terdapat perbedaan distribusi konsumsi antarhari.")
-else:
-    print("Kesimpulan: Tidak ditemukan perbedaan distribusi yang signifikan.")
-
-# ----------------------------------------------------------
-# 3. ANALISIS AUTOKORELASI
-# ----------------------------------------------------------
-
-print("\n3. ANALISIS AUTOKORELASI")
-print("-" * 65)
-
-for lag in [1, 7, 14]:
-    correlation = series.autocorr(lag=lag)
-    print(f"Autokorelasi lag {lag:2d}: {correlation:.4f}")
-
-# ----------------------------------------------------------
-# 4. DETEKSI OUTLIER DENGAN METODE IQR
-# ----------------------------------------------------------
-
-q1 = series.quantile(0.25)
-q3 = series.quantile(0.75)
-iqr = q3 - q1
-
-lower_bound = q1 - 1.5 * iqr
-upper_bound = q3 + 1.5 * iqr
-
-outliers = df_daily[
-    (df_daily["Total_Energy_Wh"] < lower_bound) |
-    (df_daily["Total_Energy_Wh"] > upper_bound)
-]
-
-print("\n4. DETEKSI OUTLIER (METODE IQR)")
-print("-" * 65)
-print(f"Batas bawah       : {lower_bound:.2f} Wh")
-print(f"Batas atas        : {upper_bound:.2f} Wh")
-print(f"Jumlah outlier    : {len(outliers)}")
-print(f"Persentase        : {len(outliers) / len(series) * 100:.2f}%")
-
-if len(outliers) > 0:
-    print("\nTanggal dan nilai yang terdeteksi:")
-    print(outliers[["Date", "Total_Energy_Wh"]].to_string(index=False))
-else:
-    print("Tidak ditemukan outlier berdasarkan batas IQR.")
-
-# ----------------------------------------------------------
-# 5. MENYIMPAN HASIL ANALISIS
-# ----------------------------------------------------------
-
-day_profile.to_csv(
-    OUTPUT_DIR / "weekly_consumption_profile.csv"
-)
-
-print("\nHasil profil konsumsi mingguan disimpan.")
-print("Analisis karakteristik data selesai.")
-
-
-# ============================================================
-# 5. IMPLEMENTASI SIMPLE EXPONENTIAL SMOOTHING
-# ============================================================
-
-def ses_fit(series, alpha):
-    """
-    Menghitung fitted forecast dan level akhir
-    menggunakan Simple Exponential Smoothing.
-    """
-
-    level = series[0]
+def ses_fit(values, alpha):
+    """Menghasilkan ramalan satu-langkah training dan level terakhir."""
+    level = float(values[0])
     forecasts = []
-
-    for actual in series[1:]:
-
-        # Prediksi untuk periode berikutnya
+    for actual in values[1:]:
         forecasts.append(level)
-
-        # Memperbarui nilai level
         level = alpha * actual + (1 - alpha) * level
-
-    return np.array(forecasts), level
-
-
-# ============================================================
-# 6. OPTIMASI NILAI ALPHA
-# ============================================================
-
-def objective(alpha):
-    """
-    Fungsi objektif untuk meminimalkan
-    Sum of Squared Errors (SSE) pada data training.
-    """
-
-    predictions, _ = ses_fit(train, alpha)
-
-    errors = train[1:] - predictions
-
-    sse = np.sum(errors ** 2)
-
-    return sse
-
-
-# Mencari nilai alpha optimal
-optimization_result = minimize_scalar(
-    objective,
-    bounds=(0.000001, 0.999999),
-    method="bounded"
-)
-
-if not optimization_result.success:
-    raise RuntimeError("Optimasi alpha tidak berhasil.")
-
-best_alpha = optimization_result.x
-
-# Menghitung fitted forecast dan level akhir training
-train_predictions, final_level = ses_fit(
-    train,
-    best_alpha
-)
-
-print("\nHASIL OPTIMASI SES")
-print("-" * 65)
-print(f"Alpha Optimal : {best_alpha:.8f}")
-print(f"SSE Training  : {optimization_result.fun:.2f}")
-print(f"Level Akhir   : {final_level:.2f} Wh/hari")
-
-
-# ============================================================
-# 7. MELAKUKAN FORECASTING PADA DATA TESTING
-# ============================================================
-
-# Multi-step forecasting:
-# Prediksi seluruh periode testing menggunakan
-# level akhir dari data training.
-
-ses_predictions = np.full(
-    len(test),
-    final_level
-)
-
-# Membuat DataFrame hasil prediksi SES
-ses_results = pd.DataFrame({
-    "Date": test_df["Date"].to_numpy(),
-    "Actual": test,
-    "SES_Forecast": ses_predictions
-})
-
-
-# ============================================================
-# 8. EVALUASI MODEL SES
-# ============================================================
-
-def calculate_metrics(actual, predicted):
-    """
-    Menghitung MAE, RMSE, dan MAPE.
-    """
-
-    errors = actual - predicted
-
-    mae = np.mean(np.abs(errors))
-
-    rmse = np.sqrt(np.mean(errors ** 2))
-
-    mape = np.mean(
-        np.abs(errors / actual)
-    ) * 100
-
-    return mae, rmse, mape
-
-
-ses_mae, ses_rmse, ses_mape = calculate_metrics(
-    test,
-    ses_predictions
-)
-
-print("\nEVALUASI SIMPLE EXPONENTIAL SMOOTHING")
-print("-" * 65)
-print(f"MAE  : {ses_mae:.2f} Wh/hari")
-print(f"RMSE : {ses_rmse:.2f} Wh/hari")
-print(f"MAPE : {ses_mape:.2f}%")
-
-
-# ============================================================
-# 9. PERBANDINGAN DENGAN NAIVE FORECASTING
-# ============================================================
-
-# Naive Forecasting menggunakan nilai aktual
-# terakhir dari data training sebagai prediksi.
-
-naive_value = train[-1]
-
-naive_predictions = np.full(
-    len(test),
-    naive_value
-)
-
-# Menghitung evaluasi Naive Forecasting
-naive_mae, naive_rmse, naive_mape = calculate_metrics(
-    test,
-    naive_predictions
-)
-
-print("\nEVALUASI NAIVE FORECASTING")
-print("-" * 65)
-print(f"Nilai Prediksi : {naive_value:.2f} Wh/hari")
-print(f"MAE            : {naive_mae:.2f} Wh/hari")
-print(f"RMSE           : {naive_rmse:.2f} Wh/hari")
-print(f"MAPE           : {naive_mape:.2f}%")
-
-
-# ============================================================
-# 10. TABEL PERBANDINGAN MODEL
-# ============================================================
-
-comparison = pd.DataFrame({
-    "Metode": [
-        "Simple Exponential Smoothing",
-        "Naive Forecasting"
-    ],
-    "MAE": [
-        ses_mae,
-        naive_mae
-    ],
-    "RMSE": [
-        ses_rmse,
-        naive_rmse
-    ],
-    "MAPE": [
-        ses_mape,
-        naive_mape
-    ]
-})
-
-print("\nPERBANDINGAN HASIL MODEL")
-print("-" * 65)
-print(comparison.round(2).to_string(index=False))
-
-
-# ============================================================
-# 11. MENYIMPAN HASIL PREDIKSI
-# ============================================================
-
-# Menambahkan hasil prediksi Naive
-ses_results["Naive_Forecast"] = naive_predictions
-
-# Menyimpan hasil prediksi
-ses_results.to_csv(
-    OUTPUT_DIR / "prediction_results.csv",
-    index=False
-)
-
-# Menyimpan tabel evaluasi
-comparison.to_csv(
-    OUTPUT_DIR / "model_comparison.csv",
-    index=False
-)
-
-
-# ============================================================
-# 12. VISUALISASI AKTUAL VS PREDIKSI SES
-# ============================================================
-
-plt.figure(figsize=(12, 6))
-
-plt.plot(
-    test_df["Date"],
-    test,
-    marker="o",
-    linewidth=1.5,
-    label="Aktual"
-)
-
-plt.plot(
-    test_df["Date"],
-    ses_predictions,
-    linestyle="--",
-    linewidth=2,
-    label="Prediksi SES"
-)
-
-plt.title(
-    "Perbandingan Konsumsi Energi Aktual dan Prediksi SES"
-)
-
-plt.xlabel("Tanggal")
-plt.ylabel("Konsumsi Energi (Wh/hari)")
-
-plt.xticks(rotation=45)
-plt.grid(True, alpha=0.3)
-plt.legend()
-plt.tight_layout()
-
-plt.savefig(
-    OUTPUT_DIR / "grafik_aktual_vs_prediksi_ses.png",
-    dpi=180,
-    bbox_inches="tight"
-)
-
-plt.close()
-
-
-# ============================================================
-# 13. VISUALISASI SES VS NAIVE FORECASTING
-# ============================================================
-
-plt.figure(figsize=(12, 6))
-
-plt.plot(
-    test_df["Date"],
-    test,
-    marker="o",
-    linewidth=1.5,
-    label="Aktual"
-)
-
-plt.plot(
-    test_df["Date"],
-    ses_predictions,
-    linestyle="--",
-    linewidth=2,
-    label="Simple Exponential Smoothing"
-)
-
-plt.plot(
-    test_df["Date"],
-    naive_predictions,
-    linestyle=":",
-    linewidth=2,
-    label="Naive Forecasting"
-)
-
-plt.title(
-    "Perbandingan Aktual, SES, dan Naive Forecasting"
-)
-
-plt.xlabel("Tanggal")
-plt.ylabel("Konsumsi Energi (Wh/hari)")
-
-plt.xticks(rotation=45)
-plt.grid(True, alpha=0.3)
-plt.legend()
-plt.tight_layout()
-
-plt.savefig(
-    OUTPUT_DIR / "perbandingan_ses_naive.png",
-    dpi=180,
-    bbox_inches="tight"
-)
-
-plt.close()
-
-
-# ============================================================
-# 14. RINGKASAN AKHIR PROGRAM
-# ============================================================
-
-print("\n" + "=" * 65)
-print("PROGRAM SELESAI")
-print("=" * 65)
-
-print(f"Alpha Optimal       : {best_alpha:.8f}")
-print(f"MAE SES             : {ses_mae:.2f}")
-print(f"RMSE SES            : {ses_rmse:.2f}")
-print(f"MAPE SES            : {ses_mape:.2f}%")
-
-print("\nFile hasil tersimpan di folder outputs:")
-print("- prediction_results.csv")
-print("- model_comparison.csv")
-print("- grafik_aktual_vs_prediksi_ses.png")
-print("- perbandingan_ses_naive.png")
-
-print("\nSeluruh proses berhasil diselesaikan.")
+    return np.asarray(forecasts), level
+
+
+def analyze_data(values, name):
+    values = np.asarray(values, dtype=float)
+    std = np.std(values, ddof=1)
+    mean = np.mean(values)
+    return pd.Series({
+        "Jumlah Data": len(values),
+        "Rata-rata": mean,
+        "Median": np.median(values),
+        "Standar Deviasi": std,
+        "Minimum": np.min(values),
+        "Maksimum": np.max(values),
+        "Koefisien Variasi (%)": std / mean * 100 if mean else np.nan,
+    }, name=name)
+
+
+def main():
+    print("=" * 68)
+    print("PERAMALAN KONSUMSI ENERGI PERALATAN RUMAH TANGGA")
+    print("SIMPLE EXPONENTIAL SMOOTHING DAN METODE PEMBANDING")
+    print("=" * 68)
+
+    if not DATA_PATH.exists():
+        raise FileNotFoundError(f"Dataset harian tidak ditemukan: {DATA_PATH}")
+
+    df = pd.read_csv(DATA_PATH)
+    required = ["Date", "Total_Energy_Wh", "Split"]
+    if not set(required).issubset(df.columns):
+        raise ValueError(f"Dataset harus memiliki kolom: {required}")
+    if df[required].isnull().any().any():
+        raise ValueError("Dataset memiliki nilai kosong pada kolom yang dibutuhkan.")
+
+    df["Date"] = pd.to_datetime(df["Date"], errors="raise")
+    df["Total_Energy_Wh"] = pd.to_numeric(df["Total_Energy_Wh"], errors="raise")
+    df = df.sort_values("Date").reset_index(drop=True)
+    if df["Date"].duplicated().any():
+        raise ValueError("Dataset memiliki tanggal duplikat.")
+    if not set(df["Split"].unique()).issubset({"Training", "Testing"}):
+        raise ValueError("Label Split hanya boleh Training atau Testing.")
+
+    train_df = df[df["Split"] == "Training"].copy()
+    test_df = df[df["Split"] == "Testing"].copy()
+    train = train_df["Total_Energy_Wh"].to_numpy(dtype=float)
+    test = test_df["Total_Energy_Wh"].to_numpy(dtype=float)
+    if len(train) < 2 or len(test) == 0:
+        raise ValueError("Data training/testing tidak mencukupi.")
+
+    print(f"\nJumlah observasi : {len(df)}")
+    print(f"Periode          : {df['Date'].min():%d-%m-%Y} s.d. {df['Date'].max():%d-%m-%Y}")
+    print(f"Training/testing: {len(train)} / {len(test)}")
+
+    # 1. Statistik deskriptif
+    stats = pd.concat([
+        analyze_data(train, "Training"),
+        analyze_data(test, "Testing"),
+        analyze_data(df["Total_Energy_Wh"], "Keseluruhan"),
+    ], axis=1)
+    stats.to_csv(OUTPUT_DIR / "data_characteristics.csv")
+    print("\nKARAKTERISTIK DATA")
+    print(stats.round(2).to_string())
+
+    # 2. Analisis eksploratif keseluruhan data (tidak digunakan untuk fitting)
+    series = df["Total_Energy_Wh"].astype(float)
+    trend = linregress(np.arange(len(series)), series)
+    df["Day"] = df["Date"].dt.day_name()
+    day_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    day_profile = (df.groupby("Day")["Total_Energy_Wh"]
+                   .agg(["mean", "median", "std", "count"]).reindex(day_order))
+    day_profile.to_csv(OUTPUT_DIR / "weekly_consumption_profile.csv")
+    groups = [df.loc[df["Day"] == day, "Total_Energy_Wh"].to_numpy() for day in day_order]
+    kw_stat, kw_p = kruskal(*groups)
+    acf = {lag: series.autocorr(lag=lag) for lag in [1, 7, 14]}
+    q1, q3 = series.quantile([0.25, 0.75])
+    iqr = q3 - q1
+    lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+    outliers = df[(series < lower) | (series > upper)][["Date", "Total_Energy_Wh"]].copy()
+    outliers.to_csv(OUTPUT_DIR / "iqr_outliers.csv", index=False)
+
+    print("\nANALISIS EKSPLORATIF (SELURUH DATA; BUKAN UNTUK OPTIMASI MODEL)")
+    print(f"Tren linear: slope={trend.slope:.2f}, r={trend.rvalue:.4f}, p={trend.pvalue:.4f}")
+    print(f"Kruskal-Wallis: statistik={kw_stat:.4f}, p={kw_p:.4f}")
+    print("Autokorelasi:", ", ".join(f"lag {k}={v:.4f}" for k, v in acf.items()))
+    print(f"Kandidat outlier IQR: {len(outliers)} ({len(outliers)/len(df)*100:.2f}%)")
+
+    # 3. Optimasi alpha hanya menggunakan training
+    def objective(alpha):
+        fitted, _ = ses_fit(train, alpha)
+        return np.sum((train[1:] - fitted) ** 2)
+
+    opt = minimize_scalar(objective, bounds=(0.000001, 0.999999), method="bounded")
+    if not opt.success:
+        raise RuntimeError("Optimasi alpha tidak berhasil.")
+    alpha = float(opt.x)
+    _, final_level = ses_fit(train, alpha)
+    print("\nHASIL OPTIMASI SES")
+    print(f"Alpha optimal : {alpha:.8f}")
+    print(f"SSE training  : {opt.fun:.2f}")
+    print(f"Level akhir   : {final_level:.2f} Wh/hari")
+
+    # 4. Tiga metode pada horizon testing yang sama
+    ses_pred = np.full(len(test), final_level)
+    naive_value = float(train[-1])
+    naive_pred = np.full(len(test), naive_value)
+    mean_value = float(np.mean(train))
+    mean_pred = np.full(len(test), mean_value)
+
+    predictions = pd.DataFrame({
+        "Date": test_df["Date"].to_numpy(),
+        "Actual": test,
+        "SES_Forecast": ses_pred,
+        "Naive_Forecast": naive_pred,
+        "Mean_Forecast": mean_pred,
+    })
+    predictions.to_csv(OUTPUT_DIR / "prediction_results.csv", index=False)
+
+    rows = []
+    for name, pred in [
+        ("Simple Exponential Smoothing", ses_pred),
+        ("Naive Forecasting", naive_pred),
+        ("Mean Forecasting", mean_pred),
+    ]:
+        rows.append({"Metode": name, **calculate_metrics(test, pred)})
+    comparison = pd.DataFrame(rows)
+    comparison.to_csv(OUTPUT_DIR / "model_comparison.csv", index=False)
+    print("\nPERBANDINGAN MODEL PADA DATA TESTING")
+    print(comparison.round(2).to_string(index=False))
+
+    # 5. Analisis kontribusi error SES
+    error_analysis = predictions[["Date", "Actual", "SES_Forecast"]].copy()
+    error_analysis["Absolute_Error"] = np.abs(error_analysis["Actual"] - error_analysis["SES_Forecast"])
+    total_abs_error = error_analysis["Absolute_Error"].sum()
+    error_analysis["Error_Contribution_%"] = (
+        error_analysis["Absolute_Error"] / total_abs_error * 100 if total_abs_error else 0
+    )
+    error_analysis = error_analysis.sort_values("Absolute_Error", ascending=False)
+    error_analysis.to_csv(OUTPUT_DIR / "ses_error_analysis.csv", index=False)
+    top4_share = error_analysis.head(4)["Absolute_Error"].sum() / total_abs_error * 100
+    print(f"\nKontribusi 4 error absolut terbesar SES: {top4_share:.2f}% dari total error absolut.")
+    print(error_analysis.head(4).to_string(index=False))
+
+    # 6. Grafik historis penuh dengan pemisahan training/testing
+    plt.figure(figsize=(13, 5.5))
+    plt.plot(df["Date"], df["Total_Energy_Wh"], linewidth=1.2, marker="o", markersize=2.5, label="Konsumsi aktual")
+    split_date = test_df["Date"].min()
+    plt.axvline(split_date, color="red", linestyle="--", linewidth=1.5, label="Awal periode testing")
+    plt.title("Riwayat Konsumsi Energi Harian")
+    plt.xlabel("Tanggal")
+    plt.ylabel("Konsumsi energi (Wh/hari)")
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.xticks(rotation=35)
+    plt.tight_layout()
+    plt.savefig(OUTPUT_DIR / "grafik_historis_konsumsi.png", dpi=180, bbox_inches="tight")
+    plt.close()
+
+    # 7. Grafik peramalan tiga metode
+    plt.figure(figsize=(13, 5.5))
+    plt.plot(test_df["Date"], test, marker="o", linewidth=1.5, label="Aktual")
+    plt.plot(test_df["Date"], ses_pred, linestyle="--", linewidth=2, label="SES")
+    plt.plot(test_df["Date"], naive_pred, linestyle=":", linewidth=2, label="Naive")
+    plt.plot(test_df["Date"], mean_pred, linestyle="-.", linewidth=2, label="Mean")
+    plt.title("Perbandingan Aktual dan Hasil Peramalan pada Periode Testing")
+    plt.xlabel("Tanggal")
+    plt.ylabel("Konsumsi energi (Wh/hari)")
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.xticks(rotation=35)
+    plt.tight_layout()
+    plt.savefig(OUTPUT_DIR / "perbandingan_tiga_metode.png", dpi=180, bbox_inches="tight")
+    plt.close()
+
+    # Kompatibilitas: tetap hasilkan nama grafik lama yang digunakan dokumen sebelumnya
+    plt.figure(figsize=(13, 5.5))
+    plt.plot(test_df["Date"], test, marker="o", linewidth=1.5, label="Aktual")
+    plt.plot(test_df["Date"], ses_pred, linestyle="--", linewidth=2, label="Prediksi SES")
+    plt.title("Perbandingan Konsumsi Energi Aktual dan Prediksi SES")
+    plt.xlabel("Tanggal")
+    plt.ylabel("Konsumsi energi (Wh/hari)")
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.xticks(rotation=35)
+    plt.tight_layout()
+    plt.savefig(OUTPUT_DIR / "grafik_aktual_vs_prediksi_ses.png", dpi=180, bbox_inches="tight")
+    plt.close()
+
+    # Grafik nama lama dipertahankan, kini berisi tiga metode
+    import shutil
+    shutil.copy2(OUTPUT_DIR / "perbandingan_tiga_metode.png", OUTPUT_DIR / "perbandingan_ses_naive.png")
+
+    print("\nPROGRAM SELESAI")
+    print("Output tersimpan di:", OUTPUT_DIR)
+    for filename in [
+        "prediction_results.csv", "model_comparison.csv", "data_characteristics.csv",
+        "weekly_consumption_profile.csv", "iqr_outliers.csv", "ses_error_analysis.csv",
+        "grafik_historis_konsumsi.png", "grafik_aktual_vs_prediksi_ses.png",
+        "perbandingan_tiga_metode.png", "perbandingan_ses_naive.png",
+    ]:
+        print("-", filename)
+
+
+if __name__ == "__main__":
+    main()
