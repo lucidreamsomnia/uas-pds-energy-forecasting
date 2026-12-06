@@ -117,7 +117,7 @@ Pastikan Python sudah terpasang pada komputer.
 Clone repository:
 
 ```bash
-git clone <URL_REPOSITORY>  # ganti dengan URL repositori kelompok
+git clone https://github.com/lucidreamsomnia/uas-pds-energy-forecasting.git
 cd uas-pds-energy-forecasting
 ```
 
